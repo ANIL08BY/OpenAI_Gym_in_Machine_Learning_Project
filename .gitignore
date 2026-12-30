@@ -1,0 +1,24 @@
+# Python önbellek ve sanal ortamlar
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.env
+
+# Jupyter Notebook kontrol noktaları
+.ipynb_checkpoints/
+
+# Yerel ChromaDB vektör veritabanı klasörleri (Buluta yüklenmez)
+mimic_chroma_db/
+ecommerce_chroma_db/
+rlhf_chroma_db/
+chroma_db/
+*.sqlite3
+
+# Yerel büyük model klasörü
+saved_models_gym_mimic/
+qtable_fl.pkl
+.DS_Store
+Thumbs.db

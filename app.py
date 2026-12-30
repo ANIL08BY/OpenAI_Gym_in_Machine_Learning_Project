@@ -1,10 +1,10 @@
+import os
 import joblib
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
 import streamlit as st
-import tensorflow as tf
 from huggingface_hub import hf_hub_download
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
@@ -18,15 +18,79 @@ st.set_page_config(
 REPO_ID = "Anl08By/OpenAI_Gym_in_Machine_Learning_Project"
 
 
+def load_keras_or_numpy_model(filepath):
+    try:
+        import tensorflow as tf
+        return tf.keras.models.load_model(filepath)
+    except Exception:
+        import json
+        import tempfile
+        import zipfile
+        import h5py
+
+        class NumpySequentialModel:
+            def __init__(self, layers_weights):
+                self.layers_weights = layers_weights
+
+            def predict(self, x_arr, verbose=0):
+                out = np.asarray(x_arr, dtype=np.float32)
+                for kernel, bias, activation in self.layers_weights:
+                    out = out @ kernel + bias
+                    if activation == "relu":
+                        out = np.maximum(0.0, out)
+                    elif activation == "sigmoid":
+                        out = 1.0 / (1.0 + np.exp(-np.clip(out, -50.0, 50.0)))
+                return out
+
+        with zipfile.ZipFile(filepath, "r") as zf:
+            cfg = json.loads(zf.read("config.json").decode("utf-8"))
+            weights_bytes = zf.read("model.weights.h5")
+
+        with tempfile.NamedTemporaryFile(suffix=".h5", delete=False) as tmp:
+            tmp.write(weights_bytes)
+            tmp_path = tmp.name
+
+        extracted = []
+        try:
+            with h5py.File(tmp_path, "r") as hf:
+                layers_grp = hf.get("layers", hf)
+                dense_configs = [
+                    ly["config"]
+                    for ly in cfg.get("config", {}).get("layers", [])
+                    if ly.get("class_name") == "Dense"
+                ]
+                avail_keys = sorted(list(layers_grp.keys()))
+                for idx, d_cfg in enumerate(dense_configs):
+                    lname = d_cfg.get("name", "")
+                    act = d_cfg.get("activation", "linear")
+                    target_grp = None
+                    if lname in layers_grp:
+                        target_grp = layers_grp[lname]
+                    else:
+                        dense_keys = [k for k in avail_keys if "dense" in k.lower()]
+                        if idx < len(dense_keys):
+                            target_grp = layers_grp[dense_keys[idx]]
+                    if target_grp is not None:
+                        vars_grp = target_grp.get("vars", target_grp)
+                        kernel = np.asarray(vars_grp["0"], dtype=np.float32)
+                        bias = np.asarray(vars_grp["1"], dtype=np.float32)
+                        extracted.append((kernel, bias, act))
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
+        return NumpySequentialModel(extracted)
+
+
 @st.cache_resource
 def load_artifacts():
     def fetch_file(filename):
         try:
-            return hf_hub_download(repo_id=REPO_ID, filename=filename)
-        except Exception:
             return hf_hub_download(
                 repo_id=REPO_ID, filename=f"saved_models_gym_mimic/{filename}"
             )
+        except Exception:
+            return hf_hub_download(repo_id=REPO_ID, filename=filename)
 
     q_fl = joblib.load(fetch_file("qtable_frozenlake.pkl"))
     q_clin_bundle = joblib.load(fetch_file("qtable_clinical_mimic.pkl"))
@@ -38,7 +102,7 @@ def load_artifacts():
     lr_model = joblib.load(fetch_file("logistic_regression_model.pkl"))
     rf_model = joblib.load(fetch_file("random_forest_model.pkl"))
     nlp_pipeline = joblib.load(fetch_file("nlp_clinical_pipeline.pkl"))
-    ann_model = tf.keras.models.load_model(fetch_file("ann_clinical_survival.keras"))
+    ann_model = load_keras_or_numpy_model(fetch_file("ann_clinical_survival.keras"))
     summary_bundle = joblib.load(fetch_file("analytics_summary.pkl"))
 
     try:
